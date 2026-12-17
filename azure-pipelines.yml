@@ -16,13 +16,14 @@ variables:
 - name: Deploy
   value: $[or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.Reason'], 'Manual'), eq(variables['Build.Reason'], 'PullRequest'))]
 
+
 resources:
   repositories:
   - repository: self
   - repository: das-platform-building-blocks
     type: github
     name: SkillsFundingAgency/das-platform-building-blocks
-    ref: refs/heads/DASD-16646
+    ref: refs/tags/3.0.32
     endpoint: SkillsFundingAgency
   - repository: das-platform-automation
     type: github
@@ -47,6 +48,7 @@ stages:
 - stage: Deploy_AT
   dependsOn: Build
   displayName: Deploy to AT
+  condition: and(succeeded(), eq(variables.Deploy, 'true'))
   variables:
   - group: DevTest Management Resources
   - group: AT DevTest Shared Resources
@@ -64,7 +66,6 @@ stages:
   variables:
   - group: DevTest Management Resources
   - group: TEST DevTest Shared Resources
-  - group: TEST das-funding-rule-bridge
   jobs:
   - template: pipeline-templates/job/deploy.yml
     parameters:
@@ -78,7 +79,6 @@ stages:
   variables:
   - group: DevTest Management Resources
   - group: TEST2 DevTest Shared Resources
-  - group: TEST2 das-funding-rule-bridge
   jobs:
   - template: pipeline-templates/job/deploy.yml
     parameters:
@@ -92,7 +92,7 @@ stages:
   variables:
   - group: PreProd Management Resources
   - group: PreProd Shared Resources
-  - group: PreProd das-funding-rule-bridge
+  - group: PreProd das-funding-rule-bridge  
   jobs:
   - template: pipeline-templates/job/deploy.yml
     parameters:
@@ -134,7 +134,7 @@ stages:
   variables:
   - group: DevTest Management Resources
   - group: DEMO DevTest Shared Resources
-  - group: DEMO das-funding-rule-bridge
+  - group: DEMO das-funding-rule-bridge 
   jobs:
   - template: pipeline-templates/job/deploy.yml
     parameters:
