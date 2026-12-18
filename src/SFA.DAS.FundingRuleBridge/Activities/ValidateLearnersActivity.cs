@@ -6,18 +6,29 @@ using SFA.DAS.FundingRuleBridge.Jobs.Messages;
 
 namespace SFA.DAS.FundingRuleBridge.Jobs.Activities;
 
-public class ValidateLearnerActivity(
+public class ValidateLearnersActivity(
     IRulesRepository rulesRepository,
     IEnumerable<IRuleCheck> ruleChecks,
-    ILogger<ValidateLearnerActivity> logger)
+    ILogger<ValidateLearnersActivity> logger)
 {
-    [Function(nameof(ValidateLearnerActivity))]
-    public async Task<ValidationSummary> Run([ActivityTrigger] ValidateLearnerMessage input, FunctionContext context)
+    [Function(nameof(ValidateLearnersActivity))]
+    public async Task<List<ValidationSummary>> Run([ActivityTrigger] ValidateLearnersMessage input, FunctionContext context)
+    {
+        var results = new List<ValidationSummary>(input.Learners.Count);
+        foreach (var learner in input.Learners)
+        {
+            results.Add(await ValidateLearnerAsync(learner, context.CancellationToken));
+        }
+
+        return results;
+    }
+
+    private async Task<ValidationSummary> ValidateLearnerAsync(ValidateLearnerMessage input, CancellationToken cancellationToken)
     {
         try
         {
             var dates = input.Courses.Select(x => x.StartDate.Date).Distinct().ToList();
-            var rules = await rulesRepository.GetActiveRulesForDatesAsync(dates, context.CancellationToken);
+            var rules = await rulesRepository.GetActiveRulesForDatesAsync(dates, cancellationToken);
 
             if (rules is not { Count: > 0 })
             {

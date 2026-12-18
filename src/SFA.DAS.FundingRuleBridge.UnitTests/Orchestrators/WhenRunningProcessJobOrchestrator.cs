@@ -90,8 +90,8 @@ public class WhenRunningProcessJobOrchestrator
             .ReturnsAsync([learnerSummary]);
 
         _context
-            .Setup(x => x.CallActivityAsync<ValidationSummary>(nameof(ValidateLearnerActivity), It.IsAny<ValidateLearnerMessage>(), It.IsAny<TaskOptions?>()))
-            .ReturnsAsync(value:validationSummary, delay: TimeSpan.FromMilliseconds(200));
+            .Setup(x => x.CallActivityAsync<List<ValidationSummary>>(nameof(ValidateLearnersActivity), It.IsAny<ValidateLearnersMessage>(), It.IsAny<TaskOptions?>()))
+            .ReturnsAsync(value:[validationSummary], delay: TimeSpan.FromMilliseconds(200));
 
         _context
             .Setup(x => x.CurrentUtcDateTime)
@@ -119,5 +119,52 @@ public class WhenRunningProcessJobOrchestrator
         var durationPair = scope.Find(x => x.Key == "Duration");
         var duration = TimeSpan.Parse(durationPair.Value as string);
         duration.Should().BeCloseTo(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(100));
+    }
+
+    [Test, MoqAutoData]
+    public async Task Then_Learners_Are_Validated_In_Batches(JobInfo jobInfo)
+    {
+        // arrange
+        var learnerCount = ProcessJobOrchestrator.ValidationBatchSize * 2 + 1;
+        var learners = Enumerable.Range(0, learnerCount)
+            .Select(i => new LearnerSummary { LearnRefNumber = $"L{i}", DateOfBirth = new DateOnly(2000, 1, 1), Courses = [] })
+            .ToList();
+
+        _context
+            .Setup(x => x.GetInput<JobInfo>())
+            .Returns(jobInfo);
+
+        _context
+            .Setup(x => x.CallActivityAsync<List<LearnerSummary>>(nameof(DownloadAndParseIlrActivity), It.IsAny<JobInfo>(), It.IsAny<TaskOptions?>()))
+            .ReturnsAsync(learners);
+
+        var capturedBatches = new List<ValidateLearnersMessage>();
+        _context
+            .Setup(x => x.CallActivityAsync<List<ValidationSummary>>(nameof(ValidateLearnersActivity), It.IsAny<ValidateLearnersMessage>(), It.IsAny<TaskOptions?>()))
+            .Callback<TaskName, object?, TaskOptions?>((_, input, __) => capturedBatches.Add((ValidateLearnersMessage)input!))
+            .ReturnsAsync((TaskName _, object? input, TaskOptions? __) => ((ValidateLearnersMessage)input!).Learners
+                .Select(x => new ValidationSummary(x.Uln, ValidationStatus.Passed, [], []))
+                .ToList());
+
+        _context
+            .Setup(x => x.CurrentUtcDateTime)
+            .Returns(() => DateTime.UtcNow);
+
+        // act
+        var result = await ProcessJobOrchestrator.RunOrchestrator(_context.Object);
+
+        // assert
+        result.Should().BeTrue();
+        capturedBatches.Select(x => x.Learners.Count).Should().Equal(ProcessJobOrchestrator.ValidationBatchSize, ProcessJobOrchestrator.ValidationBatchSize, 1);
+        capturedBatches.SelectMany(x => x.Learners).Select(x => x.Uln).Should().Equal(learners.Select(x => x.LearnRefNumber));
+        capturedBatches.SelectMany(x => x.Learners).Should().AllSatisfy(x =>
+        {
+            x.JobId.Should().Be(jobInfo.JobId);
+            x.CorrelationId.Should().Be(InstanceId);
+            x.Ukprn.Should().Be(jobInfo.Ukprn);
+        });
+
+        var scope = _fakeLogger.LatestRecord.Scopes[1] as List<KeyValuePair<string, object?>>;
+        scope.Should().ContainEquivalentOf(new KeyValuePair<string, object?>("ValidLearnerCount", learnerCount));
     }
 }

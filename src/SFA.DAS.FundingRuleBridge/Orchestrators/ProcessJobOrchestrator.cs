@@ -9,6 +9,9 @@ namespace SFA.DAS.FundingRuleBridge.Jobs.Orchestrators;
 
 public class ProcessJobOrchestrator
 {
+    // learners validated per activity call, keeps durable overhead low without oversized payloads
+    internal const int ValidationBatchSize = 250;
+
     [Function(nameof(ProcessJobOrchestrator))]
     public static async Task<bool> RunOrchestrator([OrchestrationTrigger] TaskOrchestrationContext context)
     {
@@ -66,24 +69,26 @@ public class ProcessJobOrchestrator
     private static async Task<JobSummary> RunValidationAsync(TaskOrchestrationContext context, JobInfo jobInfo, List<LearnerSummary> learners, ILogger logger)
     {
         logger.LogInformation("Fan out started");
-        var subOrchestrations = learners.Select(learner =>
-            context.CallActivityAsync<ValidationSummary>(
-                nameof(ValidateLearnerActivity),
-                new ValidateLearnerMessage
-                {
-                    JobId = jobInfo.JobId,
-                    CorrelationId = context.InstanceId,
-                    Ukprn = jobInfo.Ukprn,
-                    Uln = learner.LearnRefNumber,
-                    DateOfBirth = learner.DateOfBirth,
-                    Courses = learner.Courses,
-                    Container = jobInfo.Container,
-                    Filename = jobInfo.ValidIlrXmlFilename
-                }));
+        var batches = learners
+            .Select(learner => new ValidateLearnerMessage
+            {
+                JobId = jobInfo.JobId,
+                CorrelationId = context.InstanceId,
+                Ukprn = jobInfo.Ukprn,
+                Uln = learner.LearnRefNumber,
+                DateOfBirth = learner.DateOfBirth,
+                Courses = learner.Courses,
+                Container = jobInfo.Container,
+                Filename = jobInfo.ValidIlrXmlFilename
+            })
+            .Chunk(ValidationBatchSize)
+            .Select(batch => context.CallActivityAsync<List<ValidationSummary>>(
+                nameof(ValidateLearnersActivity),
+                new ValidateLearnersMessage { Learners = [.. batch] }));
 
-        var results = await Task.WhenAll(subOrchestrations);
+        var results = await Task.WhenAll(batches);
         logger.LogInformation("Fan in complete");
-        return results.ToJobSummary();
+        return results.SelectMany(x => x).ToJobSummary();
     }
 
     private static async Task WriteJobFilesAsync(TaskOrchestrationContext context, JobInfo jobInfo, JobSummary jobSummary, ILogger logger)
